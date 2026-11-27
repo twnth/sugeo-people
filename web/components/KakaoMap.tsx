@@ -12,36 +12,41 @@ type UserLocation = Point & { accuracy: number }
 type Bounds = { swLat: number; swLng: number; neLat: number; neLng: number }
 type Props = {
   boxes?: Box[]
-  onBounds?: (bounds: Bounds) => void
+  onBounds?: (bounds: Bounds, center: Point) => void
   onUserMove?: () => void
+  onDragEnd?: (center: Point) => void
+  onSearchResult?: (center: Point) => void
   onBox?: (box: Box) => void
   onPoint?: (point: Point, address: string) => void
   selectedPoint?: Point | null
   moveTo?: Point | null
+  nearbyView?: { point: Point; radius: number; fit: boolean } | null
   searchTerm?: string
   userLocation?: UserLocation | null
 }
 
 const key = process.env.NEXT_PUBLIC_KAKAO_MAP_JAVASCRIPT_KEY
+const cameraViewRadius = 500
 const markerSvg = (source: Box['sourceType']) => `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 52 52"><circle cx="26" cy="26" r="22" fill="${source === 'PUBLIC' ? '#20845a' : '#2878e5'}" stroke="white" stroke-width="5"/><circle cx="26" cy="26" r="3" fill="white" fill-opacity=".9"/></svg>`
 
-export default function KakaoMap({ boxes = [], onBounds, onUserMove, onBox, onPoint, selectedPoint, moveTo, searchTerm, userLocation }: Props) {
+export default function KakaoMap({ boxes = [], onBounds, onUserMove, onDragEnd, onSearchResult, onBox, onPoint, selectedPoint, moveTo, nearbyView, searchTerm, userLocation }: Props) {
   const element = useRef<HTMLDivElement>(null)
   const map = useRef<any>(null)
   const clusterer = useRef<any>(null)
   const selection = useRef<any>(null)
   const accuracyCircle = useRef<any>(null)
+  const nearbyCircle = useRef<any>(null)
   const currentLocation = useRef<UserLocation | null>(null)
   const updateLocationPixel = useRef<(() => void) | null>(null)
   const [locationPixel, setLocationPixel] = useState<{ x: number; y: number } | null>(null)
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const callbacks = useRef({ onBounds, onUserMove, onBox, onPoint, moveTo })
+  const callbacks = useRef({ onBounds, onUserMove, onDragEnd, onSearchResult, onBox, onPoint, moveTo })
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    callbacks.current = { onBounds, onUserMove, onBox, onPoint, moveTo }
-  }, [onBounds, onUserMove, onBox, onPoint, moveTo])
+    callbacks.current = { onBounds, onUserMove, onDragEnd, onSearchResult, onBox, onPoint, moveTo }
+  }, [onBounds, onUserMove, onDragEnd, onSearchResult, onBox, onPoint, moveTo])
 
   useEffect(() => {
     if (!key) {
@@ -84,14 +89,18 @@ export default function KakaoMap({ boxes = [], onBounds, onUserMove, onBox, onPo
             const bounds = instance.getBounds()
             const sw = bounds.getSouthWest()
             const ne = bounds.getNorthEast()
+            const center = instance.getCenter()
             callbacks.current.onBounds?.({
               swLat: sw.getLat(), swLng: sw.getLng(), neLat: ne.getLat(), neLng: ne.getLng(),
-            })
+            }, { lat: center.getLat(), lng: center.getLng() })
           }, 350)
         }
         maps.event.addListener(instance, 'idle', emitBounds)
         maps.event.addListener(instance, 'dragstart', () => callbacks.current.onUserMove?.())
-        maps.event.addListener(instance, 'zoom_start', () => callbacks.current.onUserMove?.())
+        maps.event.addListener(instance, 'dragend', () => {
+          const center = instance.getCenter()
+          callbacks.current.onDragEnd?.({ lat: center.getLat(), lng: center.getLng() })
+        })
         maps.event.addListener(instance, 'click', (event: any) => {
           if (!callbacks.current.onPoint) return
           const point = { lat: event.latLng.getLat(), lng: event.latLng.getLng() }
@@ -130,6 +139,7 @@ export default function KakaoMap({ boxes = [], onBounds, onUserMove, onBox, onPo
       clusterer.current?.clear()
       selection.current?.setMap(null)
       accuracyCircle.current?.setMap(null)
+      nearbyCircle.current?.setMap(null)
       updateLocationPixel.current = null
       clusterer.current = null
       map.current = null
@@ -169,6 +179,32 @@ export default function KakaoMap({ boxes = [], onBounds, onUserMove, onBox, onPo
   }, [moveTo, ready])
 
   useEffect(() => {
+    if (!ready || !map.current || !window.kakao?.maps) return
+    if (!nearbyView) {
+      nearbyCircle.current?.setMap(null)
+      nearbyCircle.current = null
+      return
+    }
+    const maps = window.kakao.maps
+    const center = new maps.LatLng(nearbyView.point.lat, nearbyView.point.lng)
+    if (!nearbyCircle.current) {
+      nearbyCircle.current = new maps.Circle({
+        map: map.current, center, radius: nearbyView.radius,
+        strokeWeight: 1, strokeColor: '#20845a', strokeOpacity: 0.7,
+        fillColor: '#20845a', fillOpacity: 0.04,
+      })
+    } else {
+      nearbyCircle.current.setPosition(center)
+      nearbyCircle.current.setRadius(nearbyView.radius)
+    }
+    const height = element.current?.clientHeight ?? 0
+    if (nearbyView.fit) {
+      const cameraBounds = new maps.Circle({ center, radius: cameraViewRadius }).getBounds()
+      map.current.setBounds(cameraBounds, Math.min(160, height * 0.22), 24, Math.min(140, height * 0.19), 24)
+    }
+  }, [nearbyView, ready])
+
+  useEffect(() => {
     currentLocation.current = userLocation || null
     updateLocationPixel.current?.()
     if (!ready || !map.current || !window.kakao?.maps) return
@@ -195,7 +231,11 @@ export default function KakaoMap({ boxes = [], onBounds, onUserMove, onBox, onPo
   useEffect(() => {
     if (!ready || !searchTerm?.trim() || !map.current || !window.kakao?.maps) return
     const maps = window.kakao.maps
-    const centerOn = (result: any) => map.current?.setCenter(new maps.LatLng(Number(result.y), Number(result.x)))
+    const centerOn = (result: any) => {
+      const point = { lat: Number(result.y), lng: Number(result.x) }
+      map.current?.setCenter(new maps.LatLng(point.lat, point.lng))
+      callbacks.current.onSearchResult?.(point)
+    }
     new maps.services.Geocoder().addressSearch(searchTerm, (results: any[], status: string) => {
       if (status === maps.services.Status.OK && results[0]) {
         centerOn(results[0])

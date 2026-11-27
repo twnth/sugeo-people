@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import KakaoMap from '@/components/KakaoMap'
@@ -15,6 +15,12 @@ const sourceOptions: { value: SourceFilter; label: string }[] = [
   { value: 'USER', label: '사용자 제보' },
   { value: 'PUBLIC', label: '공공자료' },
 ]
+const radiusOptions = [500, 1500, 3000, 5000] as const
+const defaultRadius = 1500
+
+function radiusLabel(radius: number) {
+  return radius < 1000 ? `${radius}m` : `${radius / 1000}km`
+}
 
 function distanceMeters(a: Point, b: Point) {
   const lat = (a.lat - b.lat) * 111_000
@@ -36,8 +42,13 @@ export default function Home() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('ALL')
   const [showMapTip, setShowMapTip] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  const [isNearby, setIsNearby] = useState(false)
+  const [radius, setRadius] = useState(defaultRadius)
+  const [nearbyView, setNearbyView] = useState<{ point: Point; radius: number; fit: boolean } | null>(null)
+  const [isMapCenter, setIsMapCenter] = useState(false)
+  const radiusRef = useRef(defaultRadius)
   const sourceFilterRef = useRef<SourceFilter>('ALL')
-  const lastBounds = useRef<Bounds | null>(null)
+  const searchCenter = useRef<Point | null>(null)
   const sequence = useRef(0)
   const nearbyMode = useRef(false)
   const following = useRef(false)
@@ -51,48 +62,51 @@ export default function Home() {
     watchId.current = null
   }, [])
 
-  const onBounds = useCallback(async (bounds: Bounds) => {
-    lastBounds.current = bounds
-    if (nearbyMode.current) return
-    const id = ++sequence.current
-    try {
-      const params = new URLSearchParams(Object.entries(bounds).map(([key, value]) => [key, String(value)]))
-      if (sourceFilterRef.current !== 'ALL') params.set('sourceType', sourceFilterRef.current)
-      const rows = await request<Box[]>(`/boxes?${params}`)
-      if (id === sequence.current && !nearbyMode.current) {
-        setBoxes(rows)
-        setLoaded(true)
-        setError('')
-      }
-    } catch (cause) {
-      if (id === sequence.current) setError((cause as Error).message)
-    }
-  }, [])
-
-  const loadNearby = async (point: Point, force = false) => {
+  const loadNearby = async (point: Point, force = false, fit = true) => {
     if (nearbyRequestInFlight.current && !force) return
     nearbyRequestInFlight.current = true
     const id = ++sequence.current
     nearbyMode.current = true
+    searchCenter.current = point
+    setIsNearby(true)
+    setNearbyView({ point, radius: radiusRef.current, fit })
     try {
-      const params = new URLSearchParams({ lat: String(point.lat), lng: String(point.lng), radius: '1500', limit: '100' })
+      const params = new URLSearchParams({ lat: String(point.lat), lng: String(point.lng), radius: String(radiusRef.current), limit: '1000' })
       if (sourceFilterRef.current !== 'ALL') params.set('sourceType', sourceFilterRef.current)
       const rows = await request<Box[]>(`/boxes/nearby?${params}`)
       if (id === sequence.current && nearbyMode.current) {
         setBoxes(rows)
         setLoaded(true)
         setError('')
-        if (!lastNearby.current) setMessage(`주변 수거함 ${rows.length}개를 찾았습니다.`)
+        if (!lastNearby.current) setMessage(rows.length === 1000 ? '주변 수거함을 최대 1,000개까지 표시합니다.' : `주변 수거함 ${rows.length}개를 찾았습니다.`)
         lastNearby.current = { point, at: Date.now() }
       }
     } catch (cause) {
       if (id === sequence.current) {
         nearbyMode.current = false
+        setIsNearby(false)
         setError((cause as Error).message)
       }
     } finally {
       nearbyRequestInFlight.current = false
     }
+  }
+
+  const onBounds = (_bounds: Bounds, center: Point) => {
+    if (!following.current && !searchCenter.current) {
+      setIsMapCenter(true)
+      void loadNearby(center, true)
+    }
+  }
+
+  const onMapDragEnd = (center: Point) => {
+    lastNearby.current = null
+    void loadNearby(center, true, false)
+  }
+
+  const onSearchResult = (center: Point) => {
+    lastNearby.current = null
+    void loadNearby(center, true)
   }
 
   const locate = () => {
@@ -104,11 +118,13 @@ export default function Home() {
     setError('')
     following.current = true
     nearbyMode.current = true
+    setIsMapCenter(false)
+    setIsNearby(true)
     if (watchId.current !== null) {
       if (userLocation) {
         setMoveTo({ lat: userLocation.lat, lng: userLocation.lng })
         lastNearby.current = null
-        void loadNearby(userLocation)
+        void loadNearby(userLocation, true)
       }
       return
     }
@@ -137,6 +153,7 @@ export default function Home() {
       watchId.current = null
       following.current = false
       nearbyMode.current = false
+      setIsNearby(false)
     }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 })
   }
 
@@ -157,7 +174,24 @@ export default function Home() {
   const searchAddress = () => {
     following.current = false
     nearbyMode.current = false
+    sequence.current += 1
+    setIsMapCenter(true)
+    setIsNearby(false)
+    setLoaded(false)
+    setBoxes([])
     setQuery(search)
+  }
+
+  const changeRadius = (value: number) => {
+    if (value === radiusRef.current) return
+    radiusRef.current = value
+    setRadius(value)
+    lastNearby.current = null
+    if (searchCenter.current) {
+      setLoaded(false)
+      setBoxes([])
+      void loadNearby(searchCenter.current, true)
+    }
   }
 
   const changeSource = (value: SourceFilter) => {
@@ -169,18 +203,18 @@ export default function Home() {
     setLoaded(false)
     setBoxes([])
     lastNearby.current = null
-    if (nearbyMode.current && userLocation) void loadNearby(userLocation, true)
-    else if (lastBounds.current) void onBounds(lastBounds.current)
+    if (searchCenter.current) void loadNearby(searchCenter.current, true, false)
   }
 
   // Keep the visible result correct even while an older API process ignores sourceType.
   const visibleBoxes = sourceFilter === 'ALL'
     ? boxes
     : boxes.filter(box => box.sourceType === sourceFilter)
+  const nextRadius = radiusOptions.find(value => value > radius)
 
   return <main className="relative h-[100dvh] overflow-hidden bg-cream">
     {initialLocationResolved
-      ? <KakaoMap boxes={visibleBoxes} onBounds={onBounds} onUserMove={() => { following.current = false; nearbyMode.current = false }} onBox={setSelected} moveTo={moveTo} userLocation={userLocation} searchTerm={query} />
+      ? <KakaoMap boxes={visibleBoxes} onBounds={onBounds} onUserMove={() => { following.current = false; sequence.current += 1; setIsMapCenter(true) }} onDragEnd={onMapDragEnd} onSearchResult={onSearchResult} onBox={setSelected} moveTo={moveTo} nearbyView={isNearby ? nearbyView : null} userLocation={userLocation} searchTerm={query} />
       : <div className="flex h-full items-center justify-center text-sm text-ink">내 위치를 확인하는 중...</div>}
     <div className="absolute left-4 right-4 top-4 z-10 mx-auto max-w-xl">
       <div className="flex items-center gap-2 rounded-2xl bg-white p-2 shadow-xl">
@@ -193,7 +227,10 @@ export default function Home() {
         {sourceOptions.map(option => <button key={option.value} type="button" aria-pressed={sourceFilter === option.value} onClick={() => changeSource(option.value)} className={`rounded-xl px-3 py-2 text-xs font-semibold transition-colors sm:text-sm ${sourceFilter === option.value ? 'bg-ink text-white' : 'text-ink hover:bg-cream'}`}>{option.label}</button>)}
       </div>
       <Link href="/move-out" className="mt-2 inline-flex items-center gap-2 rounded-xl bg-ink px-3 py-2 text-xs font-semibold text-white shadow">📦 이사 정리 · 대형폐기물 배출 안내</Link>
-      {loaded && visibleBoxes.length === 0 && !error && <p className="mt-2 rounded-2xl bg-white/95 p-4 text-center text-sm shadow">{sourceFilter === 'USER' ? '이 주변에는 승인된 신규 위치 제보가 아직 없어요. 공공자료도 확인해보세요.' : '현재 조회 범위에 표시할 수거함이 없어요.'}</p>}
+      {loaded && visibleBoxes.length === 0 && !error && <div className="mt-2 rounded-2xl bg-white/95 p-4 text-center text-sm shadow">
+        <p>{sourceFilter === 'USER' ? '이 주변에는 승인된 신규 위치 제보가 아직 없어요. 공공자료도 확인해보세요.' : `${isMapCenter ? '지도 중심' : '내 위치'}에서 ${radiusLabel(radius)} 안에 수거함이 없어요.`}</p>
+        {isNearby && nextRadius && <button type="button" className="mt-2 font-semibold text-leaf underline underline-offset-2" onClick={() => changeRadius(nextRadius)}>반경 {radiusLabel(nextRadius)}로 넓혀서 다시 찾기</button>}
+      </div>}
     </div>
     {message && <button type="button" aria-live="polite" aria-label={`${message} · 닫기`} onClick={() => setMessage('')} className="absolute bottom-36 left-4 z-10 max-w-[calc(100%-2rem)] rounded-full bg-white/95 px-3 py-2 text-left text-xs font-medium text-ink shadow-lg sm:bottom-24 sm:text-sm">
       <span aria-hidden="true" className="mr-1.5 text-leaf">ⓘ</span>{message}
@@ -212,10 +249,18 @@ export default function Home() {
       </button>
     </div>
     <div className="absolute bottom-6 left-4 right-4 z-10 mx-auto flex max-w-xl items-end justify-between">
-      <button onClick={locate} className="flex items-center gap-2 rounded-full bg-white px-5 py-4 font-semibold shadow-lg">
+      <div className="flex flex-col items-start gap-2">
+        {isNearby && <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-ink shadow-[0_3px_14px_rgba(24,54,39,0.12)]">
+          {isMapCenter ? '지도 중심 반경' : '내 위치 반경'}
+          <select aria-label="수거함 검색 반경" value={radius} onChange={event => changeRadius(Number(event.target.value))} className="bg-transparent text-sm font-semibold text-leaf outline-offset-2">
+            {radiusOptions.map(value => <option key={value} value={value}>{radiusLabel(value)}</option>)}
+          </select>
+        </label>}
+        <button onClick={locate} className="flex items-center gap-2 rounded-full bg-white px-5 py-4 font-semibold shadow-lg">
         {tracking && userLocation && <span className="live-button-dot" aria-hidden="true" />}
         <span>{tracking ? (userLocation ? '내 위치 · 실시간' : '위치 찾는 중') : '◎ 내 위치'}</span>
-      </button>
+        </button>
+      </div>
       <Link href="/report" className="rounded-full bg-ink px-6 py-4 font-semibold text-white shadow-lg">＋ 수거함 제보</Link>
     </div>
     {selected && <div className="absolute inset-0 z-20 flex items-end bg-black/20" onClick={() => setSelected(null)}>

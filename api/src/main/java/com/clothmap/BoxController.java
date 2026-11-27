@@ -29,7 +29,7 @@ public class BoxController {
     return jdbc.query(SELECT+"where status <> 'REMOVED' and (cast(? as text) is null or source_type=?) and location && ST_MakeEnvelope(?,?,?, ?,4326)::geography order by created_at desc limit 500",BOX,selectedSource,selectedSource,swLng,swLat,neLng,neLat);
   }
   @GetMapping("/nearby") public List<Box> nearby(@RequestParam double lat,@RequestParam double lng,@RequestParam(defaultValue="1000") int radius,@RequestParam(defaultValue="50") int limit,@RequestParam(required=false) String sourceType) {
-    coordinates(lat,lng); if(radius<1||radius>5000||limit<1||limit>100) throw new IllegalArgumentException("검색 반경 또는 개수가 올바르지 않습니다.");
+    coordinates(lat,lng); if(radius<1||radius>5000||limit<1||limit>1000) throw new IllegalArgumentException("검색 반경 또는 개수가 올바르지 않습니다.");
     String selectedSource=source(sourceType);
     return jdbc.query(SELECT+"where status <> 'REMOVED' and (cast(? as text) is null or source_type=?) and ST_DWithin(location,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?) order by ST_Distance(location,ST_SetSRID(ST_MakePoint(?,?),4326)::geography) limit ?",BOX,selectedSource,selectedSource,lng,lat,radius,lng,lat,limit);
   }
