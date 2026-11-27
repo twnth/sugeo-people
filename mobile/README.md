@@ -1,4 +1,4 @@
-# 옷함지도 Flutter 앱
+# 수거주민 Flutter 앱
 
 기존 Next.js 웹을 Android·iOS WebView로 표시합니다. 첫 접속 시 기기 위치 권한을 요청하고, 카카오맵 길찾기는 외부 앱 또는 브라우저로 엽니다. 사진 제보에서는 Android의 `image_picker`가 카메라·갤러리 선택을 WebView 파일 입력에 연결하고, iOS는 WebView의 파일 입력과 카메라·사진 권한 안내를 사용합니다.
 

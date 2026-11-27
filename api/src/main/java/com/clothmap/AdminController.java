@@ -36,7 +36,7 @@ public class AdminController {
     if(updated!=1) throw new IllegalStateException("이미 처리된 제보입니다.");
     String type=(String)report.get("reportType");
     int changed;
-    if(type.equals("NEW")) changed=jdbc.update("insert into collection_boxes(id,name,address,location,source_type,status) values (?, '사용자 제보 수거함',?,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,'USER','UNVERIFIED')",UUID.randomUUID(),report.get("address"),report.get("lng"),report.get("lat"));
+    if(type.equals("NEW")) changed=jdbc.update("insert into collection_boxes(id,name,address,location,source_type,status) values (?, '주민 제보 수거함',?,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,'USER','UNVERIFIED')",UUID.randomUUID(),report.get("address"),report.get("lng"),report.get("lat"));
     else if(type.equals("EXISTS")) changed=jdbc.update("update collection_boxes set status='ACTIVE',last_verified_at=now(),last_photo_verified_at=now(),updated_at=now() where id=? and status <> 'REMOVED'",UUID.fromString((String)report.get("boxId")));
     else if(type.equals("REMOVED")) changed=jdbc.update("update collection_boxes set status='REMOVED',updated_at=now() where id=? and status <> 'REMOVED'",UUID.fromString((String)report.get("boxId")));
     else changed=jdbc.update("update collection_boxes set location=ST_SetSRID(ST_MakePoint(?,?),4326)::geography,address=coalesce(nullif(?,''),address),status='ACTIVE',last_verified_at=now(),last_photo_verified_at=case when ? then now() else last_photo_verified_at end,updated_at=now() where id=? and status <> 'REMOVED'",report.get("lng"),report.get("lat"),report.get("address"),report.get("hasPhoto"),UUID.fromString((String)report.get("boxId")));

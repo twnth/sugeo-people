@@ -1,0 +1,68 @@
+services:
+  - type: web
+    name: sugeo-jumin-web
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    rootDir: web
+    autoDeployTrigger: off
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- -p $PORT
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: API_PROXY_TARGET
+        fromService:
+          type: pserv
+          name: sugeo-jumin-api
+          property: hostport
+      - key: NEXT_PUBLIC_KAKAO_MAP_JAVASCRIPT_KEY
+        sync: false
+
+  - type: pserv
+    name: sugeo-jumin-api
+    runtime: docker
+    region: singapore
+    plan: 1c-2g
+    autoDeployTrigger: off
+    dockerfilePath: ./api/Dockerfile
+    dockerContext: ./api
+    disk:
+      name: photos
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: PHOTO_STORAGE_DIR
+        value: /var/data/photos
+      - key: DB_HOST
+        fromDatabase:
+          name: sugeo-jumin-db
+          property: host
+      - key: DB_NAME
+        fromDatabase:
+          name: sugeo-jumin-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: sugeo-jumin-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: sugeo-jumin-db
+          property: password
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ANON_SIGNING_SECRET
+        generateValue: true
+
+databases:
+  - name: sugeo-jumin-db
+    region: singapore
+    plan: 0.5c-1g
+    postgresMajorVersion: "17"
+    databaseName: sugeojumin
+    diskSizeGB: 5
+    ipAllowList: []

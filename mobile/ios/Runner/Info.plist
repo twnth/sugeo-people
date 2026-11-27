@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>옷함지도</string>
+	<string>수거주민</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>주변 의류수거함을 지도에서 찾기 위해 현재 위치를 사용합니다.</string>
 	<key>NSCameraUsageDescription</key>

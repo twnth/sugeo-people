@@ -10,7 +10,7 @@ import io
 import os
 from pathlib import Path
 import subprocess
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from datetime import date
 
 SOURCES = {
@@ -133,6 +133,9 @@ def database_args() -> tuple[list[str], dict[str, str]]:
                "-p", str(parsed.port or 5432), "-U", user, "-d", parsed.path.strip("/")]
     env = os.environ.copy()
     env["PGPASSWORD"] = password
+    sslmode = parse_qs(parsed.query).get("sslmode", [None])[0]
+    if sslmode:
+        env["PGSSLMODE"] = sslmode
     return command, env
 
 

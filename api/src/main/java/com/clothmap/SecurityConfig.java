@@ -24,8 +24,9 @@ public class SecurityConfig {
       @Value("${app.admin-username}") String username,@Value("${app.admin-password}") String password) {
     return args -> {
       if (!username.isBlank() && !password.isBlank()) {
-        Integer count=jdbc.queryForObject("select count(*) from admin_users where username=?",Integer.class,username);
-        if (count==0) jdbc.update("insert into admin_users(id,username,password_hash) values (?,?,?)",UUID.randomUUID(),username,encoder.encode(password));
+        List<String> hashes=jdbc.queryForList("select password_hash from admin_users where username=?",String.class,username);
+        if (hashes.isEmpty()) jdbc.update("insert into admin_users(id,username,password_hash) values (?,?,?)",UUID.randomUUID(),username,encoder.encode(password));
+        else if (!encoder.matches(password,hashes.get(0))) jdbc.update("update admin_users set password_hash=? where username=?",encoder.encode(password),username);
       }
     };
   }

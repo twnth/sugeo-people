@@ -1,10 +1,21 @@
 import unittest
 from datetime import date
+from unittest.mock import patch
 
-from import_csv import parse_rows
+from import_csv import database_args, parse_rows
 
 
 class CsvImportTests(unittest.TestCase):
+    def test_external_database_connection_requires_tls(self):
+        with patch.dict("os.environ", {
+            "DB_URL": "jdbc:postgresql://db.example.com:5432/clothmap?sslmode=require",
+            "DB_USER": "clothmap",
+            "DB_PASSWORD": "test-password",
+        }):
+            command, environment = database_args()
+        self.assertEqual(environment["PGSSLMODE"], "require")
+        self.assertEqual(command[-2:], ["-d", "clothmap"])
+
     def test_yongsan_csv_with_official_columns(self):
         raw = (
             "연번,행정동,도로명주소,지번주소,위도,경도\n"
